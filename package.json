@@ -1,0 +1,40 @@
+{
+  "name": "nexuswork",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "node --watch-path=server/src server/src/index.js",
+    "dev:client": "vite client --config client/vite.config.js --configLoader native",
+    "build": "vite build client --config client/vite.config.js --configLoader native",
+    "start": "node server/src/index.js",
+    "create-admin": "node server/src/scripts/create-admin.js",
+    "create-register": "node server/src/scripts/create-register.js",
+    "migrate-user-ids": "node server/src/scripts/migrate-user-ids.js"
+  },
+  "dependencies": {
+    "@zxing/browser": "^0.2.1",
+    "bcryptjs": "^2.4.3",
+    "connect-mongo": "^5.1.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "mongoose": "^8.9.5",
+    "nodemailer": "^10.6.3",
+    "qrcode.react": "^4.2.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "vite": "^6.0.7"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true
+  }
+}

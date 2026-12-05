@@ -1,0 +1,18 @@
+import React, { useState } from 'react';
+
+const labels={new:'New',in_progress:'In progress',completed:'Completed',cancelled:'Cancelled'};
+export function CustomerServicesPage({data,api,onRefresh}) {
+  const records=Array.isArray(data)?data:[];
+  const [values,setValues]=useState({}),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[status,setStatus]=useState({});
+  async function create(e){e.preventDefault();setBusy(true);setMessage('');try{await api('/customer-services',{method:'POST',body:JSON.stringify(values)});setValues({});setMessage('Walk-in customer service was recorded.');onRefresh();}catch(err){setMessage(err.message)}finally{setBusy(false)}}
+  async function update(record){setBusy(true);setMessage('');try{await api(`/customer-services/${record.id}/status`,{method:'PATCH',body:JSON.stringify({status:status[record.id]||record.status})});setMessage('Service status updated.');onRefresh();}catch(err){setMessage(err.message)}finally{setBusy(false)}}
+  return <div className="service-workspace">
+    <form className="service-intake card" onSubmit={create}><div><span className="eyebrow">WALK-IN CUSTOMER</span><h2>Record a service request</h2><p>Customers do not need NexusWork accounts or staff IDs. Record the work here on their behalf.</p></div>
+      <div className="service-fields"><label>Customer name<input required minLength="2" maxLength="100" value={values.customerName||''} onChange={e=>setValues(v=>({...v,customerName:e.target.value}))} placeholder="Customer full name"/></label><label>Contact (optional)<input maxLength="120" value={values.contact||''} onChange={e=>setValues(v=>({...v,contact:e.target.value}))} placeholder="Phone or email"/></label><label>Service requested<input required minLength="2" maxLength="140" value={values.service||''} onChange={e=>setValues(v=>({...v,service:e.target.value}))} placeholder="What service do they need?"/></label><label className="service-details">Work details<textarea required minLength="3" maxLength="2000" rows="3" value={values.details||''} onChange={e=>setValues(v=>({...v,details:e.target.value}))} placeholder="Record the request and useful notes"/></label></div>
+      {message&&<p className="inline-note" role="status">{message}</p>}<button className="button primary" disabled={busy}>{busy?'Saving…':'Record customer service'}</button>
+    </form>
+    <section className="card full-card"><div className="card-head"><div><h2>Customer service records</h2><p>{records.length} walk-in requests recorded</p></div></div>
+      {records.length===0?<div className="empty-inline">No walk-in service records yet.</div>:<div className="service-record-list">{records.map(record=><article className="service-record" key={record.id}><div className="service-record-main"><div><span className="eyebrow">{new Date(record.createdAt).toLocaleString()}</span><h3>{record.customerName}</h3><p><b>{record.service}</b>{record.contact&&<> · {record.contact}</>}</p><p>{record.details}</p></div><span className={`badge ${record.status==='completed'?'green':record.status==='in_progress'?'blue':'gold'}`}><i/>{labels[record.status]||record.status}</span></div><div className="service-record-foot"><small>Recorded by {record.createdBy||'NexusWork staff'}</small><div><select aria-label={`Status for ${record.customerName}`} value={status[record.id]||record.status} onChange={e=>setStatus(v=>({...v,[record.id]:e.target.value}))}>{Object.entries(labels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select><button className="button secondary" disabled={busy||(status[record.id]||record.status)===record.status} onClick={()=>update(record)}>Update status</button></div></div></article>)}</div>}
+    </section>
+  </div>;
+}
