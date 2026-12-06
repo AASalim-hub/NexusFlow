@@ -1,0 +1,11 @@
+.git
+.gitignore
+.env
+.env.*
+node_modules
+**/node_modules
+client/dist
+.npm-cache
+npm-debug.log*
+coverage
+*.log

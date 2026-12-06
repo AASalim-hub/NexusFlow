@@ -49,7 +49,7 @@ export function RegisterStationPage({ api, kiosk = false }) {
     return () => { alive = false; clearTimeout(timer); };
   }, [api]);
   const qrUrl = state.token ? `${window.location.origin}/?attendance=${encodeURIComponent(state.token)}&direction=${state.direction}` : '';
-  if (kiosk) return <main className="register-kiosk" aria-label="Attendance QR register">{qrUrl && <QRCodeSVG value={qrUrl} size={640} level="H" includeMargin style={{ width: 'min(82vmin, 720px)', height: 'auto' }} />}</main>;
+  if (kiosk) return <main className="register-kiosk" aria-label="Nexus Work Space attendance register"><div className="register-kiosk-mobile-brand"><span className="register-kiosk-mark" aria-hidden="true">n</span><span><strong>NexusWork</strong><small>Nexus Work Space</small></span></div><p className="register-kiosk-purpose">{state.direction === 'check_in' ? 'Morning check-in QR' : state.direction === 'check_out' ? 'Closing check-out QR' : state.direction === 'closed' ? 'Attendance register · currently closed' : 'Attendance register · connecting'}</p>{qrUrl && <QRCodeSVG value={qrUrl} size={640} level="H" includeMargin />}</main>;
   return <div className="card full-card" style={{ maxWidth: 760, margin: '0 auto', textAlign: 'center', padding: 32 }}> 
     <p className="eyebrow">NEXUSWORK · SHARED REGISTER</p>
     <h2 style={{ fontSize: 30, margin: '8px 0' }}>{state.direction === 'check_in' ? 'Morning check-in' : state.direction === 'check_out' ? 'Closing check-out' : state.direction === 'loading' ? 'Connecting to register…' : 'Register is closed'}</h2>

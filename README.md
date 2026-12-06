@@ -54,12 +54,16 @@ Keep one location-enabled phone or tablet signed in as the administrator at the 
 
 ## Build and deploy
 
+For a container-based production setup, health checks, required environment variables, database setup, and first-admin steps, follow [DEPLOYMENT.md](./DEPLOYMENT.md). The notes below summarize the production settings.
+
 The production server serves the compiled React app and `/api` from one origin. Configure your deployment with:
 
 - `NODE_ENV=production`
 - `MONGODB_URI` for a private MongoDB replica set/Atlas cluster
 - A fresh, high-entropy `SESSION_SECRET` (32+ characters), stored as a secret
 - `CLIENT_ORIGIN=https://your-real-domain.example` (origin only, no path)
+- `PUBLIC_APP_URL=https://your-real-domain.example` (used to create password reset links)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` for email password recovery; use a verified sender and authenticated SMTP account
 - `WORKSPACE_TIMEZONE` and `CHECK_IN_CUTOFF` for the workplace
 - `TRUST_PROXY=1` only if the service is behind a trusted reverse proxy that sets forwarding headers
 
@@ -79,8 +83,10 @@ The browser only controls presentation. Each protected API route checks the auth
 
 The QR is a short-lived bearer token. The geofence helps reject screenshots shared with people elsewhere, but browser GPS can be spoofed on a modified device and is not proof of identity. The one-person-per-device check uses a persistent browser ID; clearing site storage or using another browser/device can create a new ID. Use HTTPS, keep the register device physically at the entrance, protect its admin session, and use workplace policy for identity checks. Never put a real QR in a public location.
 
-This is a strong application foundation, not a completed security certification or production pentest. Before real staff data is used, have the organization review its data retention and attendance policies, configure email verification/password recovery, confirm its supervisor-to-intern authorization model, and commission a security review. No report attachment upload is enabled. No default demo users or sample personal records are shipped.
+This is a strong application foundation, not a completed security certification or production pentest. Before real staff data is used, have the organization review its data retention and attendance policies, confirm its supervisor-to-intern authorization model, and commission a security review. No report attachment upload is enabled. No default demo users or sample personal records are shipped.
 
 ## Current first-release boundaries
 
-The blueprint includes optional password reset, image uploads, attendance setting screens, SIWES export, notification inboxes, and richer correction/transaction-history views. They are not implemented in this first usable release. Password recovery and email verification need a real, verified email provider and domain configuration. Uploads need private object storage and malware/content checks. These are intentionally called out instead of being represented as working features. The foundation is structured so those can be added as separate modules.
+Password recovery is available through single-use reset links that expire after 30 minutes. Self-service email recovery needs the SMTP settings above; without them, an administrator can create a one-time reset link from **People** and share it privately with the account holder. To recover the register phone account, sign in as an administrator on another device, open **People**, find the **Register display** account, choose **Create password reset link**, then open the copied link on the register phone and set a new password. Users who are signed in can change their password from their profile menu after entering their current password. Existing sessions are invalidated after a reset. Password fields have a Show/Hide control.
+
+Image uploads, attendance setting screens, SIWES export, notification inboxes, and richer correction/transaction-history views remain outside this release. Uploads need private object storage and malware/content checks.

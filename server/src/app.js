@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import mongoose from 'mongoose';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
 import helmet from 'helmet';
@@ -24,7 +25,7 @@ export function createApp() {
   const origins = new Set((process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map(x => x.trim()));
   if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' }, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://osseous-unretrenchable-tyron.ngrok-free.dev/'], fontSrc: ["'self'", 'https://fonts.gstatic.com'], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], objectSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' }, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], fontSrc: ["'self'", 'https://fonts.gstatic.com'], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], objectSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
   app.use(express.json({ limit: '32kb', strict: true }));
   app.use((req, res, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
@@ -32,6 +33,15 @@ export function createApp() {
       if (!origin || !origins.has(origin)) return res.status(403).json({ message: 'This request origin is not allowed.' });
     }
     next();
+  });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      if (mongoose.connection.readyState !== 1) return res.status(503).json({ status: 'unavailable' });
+      await mongoose.connection.db.admin().ping();
+      res.json({ status: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'unavailable' });
+    }
   });
   app.use(session({ name: 'nw_session', secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false,
     store: MongoStore.create({ mongoUrl: process.env.MONGODB_URI, collectionName: 'sessions', ttl: 60 * 60 * 8, autoRemove: 'native' }),
@@ -56,12 +66,13 @@ export function createApp() {
   const log = async (user, action, entityType, entityId, summary, visibility = 'workspace') => { await Promise.all([Activity.create({ actor:user._id, action, entityType, entityId:String(entityId||''), summary, visibility }), ...(visibility==='management' ? [AuditLog.create({ actor:user._id, action, entityType, entityId:String(entityId||''), ip:'not-stored' })] : [])]); };
   const safeUser = u => ({ id:u.id, employeeId:u.employeeId, authorized:u.authorized, name:u.name, email:u.email, roles:u.roles });
   const passwordSchema = z.string().min(12).max(72).refine(v=>Buffer.byteLength(v,'utf8')<=72,'Password must be 72 UTF-8 bytes or fewer.');
-  const passwordLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many password recovery attempts. Please wait and try again.' } });
-  const createResetLink = async user => {
+  const passwordRecoveryLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many password recovery attempts. Please wait and try again.' } });
+  const passwordChangeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many password changes. Please wait and try again.' } });
+  const createResetLink = async (user, requestOrigin) => {
     await PasswordReset.deleteMany({ user: user._id });
     const token = crypto.randomBytes(32).toString('base64url');
     await PasswordReset.create({ user: user._id, tokenHash: crypto.createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
-    const appUrl = (process.env.PUBLIC_APP_URL || process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
+    const appUrl = (process.env.PUBLIC_APP_URL || requestOrigin || process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
     return `${appUrl}/reset-password?token=${encodeURIComponent(token)}`;
   };
 
@@ -69,15 +80,15 @@ export function createApp() {
   app.get('/api/auth/me', async (req, res) => { if (!req.session.csrf) { req.session.csrf=crypto.randomBytes(32).toString('hex'); res.cookie('nw_csrf', req.session.csrf, csrfCookie); } if (!req.session.userId) return res.json({ user:null }); const u=await User.findOne({_id:req.session.userId,active:true,authorized:true}).select('employeeId authorized name email roles +credentialVersion'); if(!u||Number(req.session.credentialVersion||0)!==Number(u.credentialVersion||0)){req.session.destroy(()=>{});res.clearCookie('nw_session',{path:'/'});return res.json({user:null});} res.json({user:safeUser(u)}); });
   app.post('/api/auth/register', authLimit, csrf, (_req,res) => res.status(403).json({message:'Account creation is managed by the NexusWork administrator. Ask your administrator for an authorized NexusWork ID.'}));
   app.post('/api/auth/login', authLimit, csrf, validate(z.object({employeeId:z.string().trim().regex(/^NWS\/(?:ADMIN\/(?:0[1-9]|10)|(?:STAFF|INTERN|REGISTER)\/\d{4,})$/i),password:z.string().min(1).max(72).refine(v=>Buffer.byteLength(v,'utf8')<=72,'Password must be 72 UTF-8 bytes or fewer.')}).strict()), async(req,res,next)=>{try{const u=await User.findOne({employeeId:req.input.employeeId.toUpperCase(),active:true,authorized:true}).select('+passwordHash +credentialVersion employeeId authorized name email roles');const passwordMatches=await bcrypt.compare(req.input.password,u?.passwordHash||DUMMY_PASSWORD_HASH);if(!u||!passwordMatches)return res.status(401).json({message:'That NexusWork ID and password do not match.'});req.session.regenerate(err=>{if(err)return next(err);req.session.userId=u.id;req.session.credentialVersion=u.credentialVersion||0;req.session.csrf=crypto.randomBytes(32).toString('hex');req.session.save(err2=>{if(err2)return next(err2);res.cookie('nw_csrf',req.session.csrf,csrfCookie);res.json({user:safeUser(u)});});});}catch(e){next(e)}});
-  app.post('/api/auth/password/forgot', passwordLimit, csrf, validate(z.object({employeeId:z.string().trim().regex(/^NWS\/(?:ADMIN\/(?:0[1-9]|10)|(?:STAFF|INTERN|REGISTER)\/\d{4,})$/i)}).strict()), async(req,res,next)=>{try{
+  app.post('/api/auth/password/forgot', passwordRecoveryLimit, csrf, validate(z.object({employeeId:z.string().trim().regex(/^NWS\/(?:ADMIN\/(?:0[1-9]|10)|(?:STAFF|INTERN|REGISTER)\/\d{4,})$/i)}).strict()), async(req,res,next)=>{try{
     if(!isMailConfigured())return res.status(503).json({message:'Email recovery is not configured yet. Ask your NexusWork administrator to create a password reset link.'});
     const user=await User.findOne({employeeId:req.input.employeeId.toUpperCase(),active:true,authorized:true}).select('name email');
-    if(user){const resetUrl=await createResetLink(user);try{await sendPasswordResetEmail({to:user.email,name:user.name,resetUrl});}catch(error){console.error('Password reset email delivery failed:',error.code||error.name||'mail error');}}
+    if(user){const resetUrl=await createResetLink(user,req.get('origin'));try{await sendPasswordResetEmail({to:user.email,name:user.name,resetUrl});}catch(error){console.error('Password reset email delivery failed:',error.code||error.name||'mail error');}}
     res.json({message:'If an active account uses that ID, a password reset link has been sent to its registered email address.'});
   }catch(e){next(e)}});
-  app.post('/api/auth/password/reset', passwordLimit, csrf, validate(z.object({token:z.string().min(40).max(100),password:passwordSchema}).strict()), async(req,res,next)=>{try{
+  app.post('/api/auth/password/reset', passwordRecoveryLimit, csrf, validate(z.object({token:z.string().min(40).max(100),password:passwordSchema}).strict()), async(req,res,next)=>{try{
     const tokenHash=crypto.createHash('sha256').update(req.input.token).digest('hex');
-    const reset=await PasswordReset.findOne({tokenHash,expiresAt:{$gt:new Date()}});
+    const reset=await PasswordReset.findOneAndDelete({tokenHash,expiresAt:{$gt:new Date()}});
     if(!reset)return res.status(400).json({message:'This password reset link has expired or has already been used. Request a new link.'});
     const passwordHash=await bcrypt.hash(req.input.password,12);
     const user=await User.findOneAndUpdate({_id:reset.user,active:true,authorized:true},{$set:{passwordHash},$inc:{credentialVersion:1}},{new:true}).select('employeeId');
@@ -86,11 +97,16 @@ export function createApp() {
     await AuditLog.create({actor:user._id,action:'password_reset',entityType:'user',entityId:user.id,reason:'Password reset using a one-time recovery link.',ip:'not-stored'});
     res.json({message:'Your password has been changed. Sign in with your new password.'});
   }catch(e){next(e)}});
-  app.post('/api/auth/password/change', requireUser, csrf, passwordLimit, validate(z.object({currentPassword:z.string().min(1).max(72),password:passwordSchema}).strict()), async(req,res,next)=>{try{
+  app.post('/api/auth/password/change', requireUser, csrf, passwordChangeLimit, validate(z.object({currentPassword:z.string().min(1).max(72),password:passwordSchema}).strict()), async(req,res,next)=>{try{
     const user=await User.findById(req.user._id).select('+passwordHash +credentialVersion');
     if(!user||!await bcrypt.compare(req.input.currentPassword,user.passwordHash))return res.status(400).json({message:'Your current password is not correct.'});
-    user.passwordHash=await bcrypt.hash(req.input.password,12);user.credentialVersion=(user.credentialVersion||0)+1;await user.save();
-    await PasswordReset.deleteMany({user:user._id});req.session.credentialVersion=user.credentialVersion;await new Promise((resolve,reject)=>req.session.save(error=>error?reject(error):resolve()));
+    const passwordHash=await bcrypt.hash(req.input.password,12);
+    const updated=await User.findOneAndUpdate({_id:user._id,passwordHash:user.passwordHash},{$set:{passwordHash},$inc:{credentialVersion:1}},{new:true}).select('+credentialVersion');
+    if(!updated)return res.status(409).json({message:'Your password changed in another request. Sign in again and retry.'});
+    await PasswordReset.deleteMany({user:user._id});
+    await new Promise((resolve,reject)=>req.session.regenerate(error=>error?reject(error):resolve()));
+    req.session.userId=updated.id;req.session.credentialVersion=updated.credentialVersion;req.session.csrf=crypto.randomBytes(32).toString('hex');
+    await new Promise((resolve,reject)=>req.session.save(error=>error?reject(error):resolve()));res.cookie('nw_csrf',req.session.csrf,csrfCookie);
     await AuditLog.create({actor:user._id,action:'password_changed',entityType:'user',entityId:user.id,reason:'User changed their password after verifying the current password.',ip:'not-stored'});
     res.json({message:'Your password has been changed.'});
   }catch(e){next(e)}});
@@ -177,7 +193,7 @@ app.post('/api/attendance/scan', requireUser, (req,res,next)=>req.user.roles.inc
   app.post('/api/admin/users/:id/password-reset',requireUser,csrf,requireRole('admin'),idParam,writeLimit,validate(z.object({reason:z.string().trim().min(5).max(500)}).strict()),async(req,res,next)=>{try{
     const user=await User.findOne({_id:req.params.id,active:true}).select('name email employeeId');
     if(!user)return res.status(404).json({message:'Active account not found.'});
-    const resetUrl=await createResetLink(user);
+    const resetUrl=await createResetLink(user,req.get('origin'));
     await AuditLog.create({actor:req.user._id,action:'password_reset_link_created',entityType:'user',entityId:user.id,reason:req.input.reason,ip:'not-stored'});
     res.json({resetUrl,expiresAt:new Date(Date.now()+30*60*1000),email:user.email});
   }catch(e){next(e)}});
@@ -189,7 +205,13 @@ app.post('/api/attendance/scan', requireUser, (req,res,next)=>req.user.roles.inc
   app.patch('/api/admin/users/:id/supervisors',requireUser,csrf,requireRole('admin'),idParam,writeLimit,validate(z.object({supervisorIds:z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(10),reason:z.string().trim().min(5).max(500)}).strict()),async(req,res,next)=>{try{const ids=[...new Set(req.input.supervisorIds)];const eligible=await User.countDocuments({_id:{$in:ids},active:true,roles:'supervisor'});if(eligible!==ids.length)return res.status(400).json({message:'Choose active users with the supervisor role.'});const u=await User.findByIdAndUpdate(req.params.id,{supervisors:ids},{new:true}).select('name supervisors');if(!u)return res.status(404).json({message:'User not found.'});await AuditLog.create({actor:req.user._id,action:'supervisors_assigned',entityType:'user',entityId:u.id,reason:req.input.reason});res.json({user:{id:u.id,name:u.name,supervisors:u.supervisors}})}catch(e){next(e)}});
 
   const staticDir = fileURLToPath(new URL('../../client/dist/', import.meta.url));
-  if (production) { app.use(express.static(staticDir, { index:'index.html', maxAge:'1h', dotfiles:'deny' })); app.get('*',(req,res,next)=>req.path.startsWith('/api/')?next():res.sendFile(path.join(staticDir,'index.html'))); }
+  if (production) {
+    app.use(express.static(staticDir, { index:'index.html', maxAge:'1h', dotfiles:'deny', setHeaders(res, filePath) {
+      if (path.basename(filePath) === 'index.html') res.setHeader('Cache-Control', 'no-store');
+      else if (filePath.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } }));
+    app.get('*',(req,res,next)=>req.path.startsWith('/api/')?next():res.sendFile(path.join(staticDir,'index.html'), { headers: { 'Cache-Control': 'no-store' } }, next));
+  }
   app.use((req,res)=>res.status(404).json({message:'That page could not be found.'}));
   app.use((err,req,res,next)=>{if(res.headersSent)return next(err);console.error('Request failed:',err.name||'Error');const status=err.status|| (err.name==='ValidationError'?400:500);res.status(status).json({message:status<500?err.message:'Something went wrong on our side. Please try again.'});});
   return app;

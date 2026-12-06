@@ -4,7 +4,21 @@ import { createApp } from './app.js';
 
 for (const key of ['MONGODB_URI','SESSION_SECRET']) if (!process.env[key]) { console.error(`${key} must be set before NexusWork can start.`); process.exit(1); }
 if (process.env.SESSION_SECRET.length < 32) { console.error('SESSION_SECRET must be at least 32 characters.'); process.exit(1); }
-if (process.env.NODE_ENV === 'production' && (!process.env.CLIENT_ORIGIN || process.env.CLIENT_ORIGIN.includes('localhost'))) { console.error('Set CLIENT_ORIGIN to your production site origin before starting in production.'); process.exit(1); }
+if (process.env.NODE_ENV === 'production') {
+  const origins = (process.env.CLIENT_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean);
+  const isHttpsOrigin = value => {
+    try { const url = new URL(value); return url.protocol === 'https:' && url.origin === value; }
+    catch { return false; }
+  };
+  if (!origins.length || !origins.every(isHttpsOrigin)) {
+    console.error('Set CLIENT_ORIGIN to one or more exact HTTPS origins in production (for example, https://workspace.example.com).');
+    process.exit(1);
+  }
+  if (!process.env.PUBLIC_APP_URL || !isHttpsOrigin(process.env.PUBLIC_APP_URL) || !origins.includes(process.env.PUBLIC_APP_URL)) {
+    console.error('Set PUBLIC_APP_URL to an HTTPS origin listed in CLIENT_ORIGIN before starting in production.');
+    process.exit(1);
+  }
+}
 console.log('Connecting to MongoDB…');
 try {
   await mongoose.connect(process.env.MONGODB_URI, { autoIndex: process.env.NODE_ENV !== 'production', serverSelectionTimeoutMS: 10000 });

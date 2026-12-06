@@ -5,7 +5,8 @@ const requiredMailSettings = ['SMTP_HOST', 'SMTP_FROM'];
 export function isMailConfigured() {
   const port = Number(process.env.SMTP_PORT);
   return requiredMailSettings.every(name => Boolean(process.env[name]))
-    && Number.isInteger(port) && port > 0 && port < 65536;
+    && Number.isInteger(port) && port > 0 && port < 65536
+    && (!process.env.SMTP_USER || Boolean(process.env.SMTP_PASS));
 }
 
 export async function sendPasswordResetEmail({ to, name, resetUrl }) {
